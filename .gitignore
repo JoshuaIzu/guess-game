@@ -1,2 +1,10 @@
 node_modules/
+<<<<<<< HEAD
 BUGFIXES.md
+=======
+**/dist/
+dist-ssr/
+*.log
+.DS_Store
+BUGFIXES.md
+>>>>>>> 37c3404 (Track backend and frontend in one repo)
