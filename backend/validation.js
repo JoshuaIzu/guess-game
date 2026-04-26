@@ -14,6 +14,10 @@ const schemas = {
     }),
     chatMessage: z.object({
         message: z.string().trim().min(1).max(250, "Message is too long")
+    }),
+    setUpGameAi: z.object({
+        topic: z.string().trim().max(50, "Topic is too long").optional(),
+        difficulty: z.string().trim().max(20).optional(),
     })
 };
 

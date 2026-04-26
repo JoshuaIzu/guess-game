@@ -1,5 +1,7 @@
 const gameManager = require("./GameManager");
 const { schemas, validatePayload } = require("./validation");
+const { generateTriviaQuestion } = require("./aiQuestionService");
+
 
 const SYSTEM_CONSTANTS = {
   GAME_TIMEOUT_MS: 40000,
@@ -69,6 +71,97 @@ function setupSocketHandlers(io) {
       callback({ success: true });
     });
 
+    socket.on("setup_game_ai", async (payload, callback) => {
+  const validation = validatePayload(schemas.setUpGameAi, payload);
+  if (!validation.success) return callback({ error: validation.errors[0] });
+
+  const sessionId = socket.data.sessionId;
+  const session = gameManager.getSession(sessionId);
+
+  if (!session) return callback({ error: "Session contextual data not found." });
+  if (session.gameMasterId !== socket.id) return callback({ error: "Unauthorized." });
+  if (session.state !== "LOBBY") return callback({ error: "Invalid State." });
+
+  try {
+    io.to(sessionId).emit("chatMessage", {
+      sender: "System",
+      message: `Game master is consulting Ai for trivia question`
+    });
+
+    const aiResult = await generateTriviaQuestion({ // Fixed function name
+      topic: validation.data.topic,
+      difficulty: validation.data.difficulty
+    });
+
+    session.question = aiResult.question;
+    session.answer = aiResult.answer.toLowerCase();
+
+    io.to(sessionId).emit("chatMessage", { // Fixed syntax
+      sender: 'System',
+      message: 'Game master has locked an AI generated question. Waiting for initiation...'
+    });
+
+    callback({ success: true, data: aiResult });
+  } catch (error) {
+    callback({ error: error.message || "AI generation failed." });
+  }
+});
+    socket.on("transfer_gm", (payload, callback = () =>{}) =>{
+      const sessionId = socket.data.sessionId;
+      const session = gameManager.getSession(sessionId);
+
+      if (!session) return callback({error: "Session data not found" });
+      if (session.gameMasterId !== socket.id) return callback({error: "Unauthorized" });
+
+      const targetName = String(payload?.username || "").trim();
+      if (!targetName) return callback({error: "Username is required." });
+
+      const targetPlayer = Array.from(session.players.values()).find( (p) => p.username === targetName, );
+      if (!targetPlayer) return callback({ error: "Target player not found." });
+
+      session.gameMasterId = targetPlayer.id;
+
+      io.to(sessionId).emit("sessionUpdate", sanitizeSessionData(session));
+      io.to(sessionId).emit("chatMessage", {
+        sender: "System",
+        message: `Game Master has been transferred ${targetPlayer.username}`
+      });
+
+      callback({ success: true });
+    })
+
+    socket.on("restart_session", (_, callback = () => {}) => {
+      const sessionId = socket.data.sessionId;
+      const session = gameManager.getSession(sessionId);
+
+      if (!session) return callback({ error: "Session data not found." });
+      if (session.gameMasterId !== socket.id) return callback({ error: "Unauthorized. "});
+
+      if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+      }
+
+      session.state = "LOBBY";
+      session.currentRound = 0;
+      session.finalWinnerDeclared = false;
+      session.question = null;
+      session.answer = null;
+
+      session.players.forEach((p) => {
+        p.score = 0;
+        p.attemptsLeft = SYSTEM_CONSTANTS.MAX_ATTEMPTS;
+      });
+
+      io.to(sessionId).emit("sessionUpdate", sanitizeSessionData(session));
+      io.to(sessionId).emit("chatMessage", {
+        sender: "System",
+        message: "Session had been restarted by the Game Master.",
+      });
+
+      callback({ success: true });
+    })
+
     socket.on("start_game", (_, callback) => {
       const sessionId = socket.data.sessionId;
       const session = gameManager.getSession(sessionId);
@@ -113,7 +206,8 @@ function setupSocketHandlers(io) {
 
       session.timer = setTimeout(() => {
         handleGameTimeout(io, sessionId);
-      }, SYSTEM_CONSTANTS.GAME_TIMEOUT_MS).unref();
+      }, SYSTEM_CONSTANTS.GAME_TIMEOUT_MS);
+      session.timer?.unref?.();
 
       callback({ success: true });
     });
@@ -138,7 +232,11 @@ function setupSocketHandlers(io) {
         return callback({ error: "No attempts left." });
 
       player.attemptsLeft -= 1;
-      const isCorrect = validation.data.guess.toLowerCase() === session.answer;
+      const guess = validation.data.guess.toLowerCase().trim();
+      const answer = session.answer.toLowerCase().trim();
+      const isCorrect = guess === answer ||
+                                        (guess.length >= 3 && answer.includes(guess)) ||
+                                        (answer.length <= 3 && guess.includes(answer));
 
       if (isCorrect) {
         handleGameWin(io, session, sessionId, player, socket);
@@ -175,14 +273,8 @@ function setupSocketHandlers(io) {
       session.question = null;
       session.answer = null;
 
-      const leaderboard = Array.from(session.players.values())
-        .map((p) => ({ username: p.username, score: p.score }))
-        .sort((a, b) => b.score - a.score);
-
-      const topScore = leaderboard.length ? leaderboard[0].score : 0;
-      const winners = leaderboard
-        .filter((p) => p.score === topScore)
-        .map((p) => p.username);
+      const { leaderboard, topScore, winners } =
+        calculateLeaderboardAndWinners(session);
 
       io.to(sessionId).emit("sessionEnded", {
         reason: "Ended by Game Master",
@@ -221,39 +313,66 @@ function setupSocketHandlers(io) {
 
     socket.on("disconnect", () => {
       const sessionId = socket.data.sessionId;
-      const session = sessionId ? gameManager.getSession(sessionId) : null;
-      const username = session?.players.get(socket.id)?.username || "A player";
+      if (!sessionId) return;
 
-      const { removedFromSession, isSessionEmpty, newGmAssigned } =
-        gameManager.removePlayer(socket.id);
+      const disconnectedSocketId = socket.id;
 
-      if (removedFromSession && !isSessionEmpty) {
-        const updatedSession = gameManager.getSession(removedFromSession);
-        if (!updatedSession) return;
+      const graceTimer = setTimeout(() => {
+        const session = gameManager.getSession(sessionId);
+        if (!session) return;
 
-        io.to(removedFromSession).emit(
-          "sessionUpdate",
-          sanitizeSessionData(updatedSession),
-        );
-        io.to(removedFromSession).emit("chatMessage", {
-          sender: "System",
-          message: `${username} left the session. Active Players: ${updatedSession.players.size}`,
-        });
+        // If the player already rejoined/was already removed
+        if (!session.players.has(disconnectedSocketId)) return;
+        const username =
+          session.players.get(disconnectedSocketId)?.username || "A player";
 
-        if (newGmAssigned) {
-          const newGm = updatedSession.players.get(
-            updatedSession.gameMasterId,
-          )?.username;
-          if (newGm) {
-            io.to(removedFromSession).emit("chatMessage", {
-              sender: "System",
-              message: `${newGm} is the new Game Master.`,
-            });
+        const { removedFromSession, isSessionEmpty, newGmAssigned } =
+          gameManager.removePlayer(disconnectedSocketId);
+
+        if (removedFromSession && !isSessionEmpty) {
+          const updatedSession = gameManager.getSession(removedFromSession);
+          if (!updatedSession) return;
+
+          io.to(removedFromSession).emit(
+            "sessionUpdate",
+            sanitizeSessionData(updatedSession),
+          );
+          io.to(removedFromSession).emit("chatMessage", {
+            sender: "System",
+            message: `${username} left the session. Active Players: ${updatedSession.players.size}`,
+          });
+
+          if (newGmAssigned) {
+            const newGm = updatedSession.players.get(
+              updatedSession.gameMasterId,
+            )?.username;
+            if (newGm) {
+              io.to(removedFromSession).emit("chatMessage", {
+                sender: "System",
+                message: `${newGm} is the new Game Master.`,
+              });
+            }
           }
         }
-      }
+      }, 10000);
+
+      graceTimer?.unref?.();
     });
+
   });
+}
+
+function calculateLeaderboardAndWinners(session) {
+  const leaderboard = Array.from(session.players.values())
+    .map((p) => ({ username: p.username, score: p.score }))
+    .sort((a, b) => b.score - a.score);
+
+  const topScore = leaderboard.length ? leaderboard[0].score : 0;
+  const winners = leaderboard
+    .filter((p) => p.score === topScore)
+    .map((p) => p.username);
+
+  return { leaderboard, topScore, winners };
 }
 
 function handleGameWin(io, session, sessionId, winningPlayer, winningSocket) {
@@ -269,7 +388,8 @@ function handleGameWin(io, session, sessionId, winningPlayer, winningSocket) {
     message: `You have won! Points awarded: ${SYSTEM_CONSTANTS.POINTS_FOR_WIN}`,
   });
   winningSocket.broadcast.to(sessionId).emit("game_ended_loss", {
-    winnerName: `${winningPlayer.username} has won the game!, answer: ${session.answer}`,
+    winnerName: `${winningPlayer.username} has won the game!`,
+    message: `${winningPlayer.username} has won the game!, Answer: ${session.answer}`,
   });
 
   maybeFinalizeSessionOrPrepareNextRound(io, session, sessionId);
@@ -291,14 +411,8 @@ function handleGameTimeout(io, sessionId) {
 
 function maybeFinalizeSessionOrPrepareNextRound(io, session, sessionId) {
   if (session.currentRound >= session.maxRounds) {
-    const leaderboard = Array.from(session.players.values())
-      .map((p) => ({ username: p.username, score: p.score }))
-      .sort((a, b) => b.score - a.score);
-
-    const topScore = leaderboard.length ? leaderboard[0].score : 0;
-    const winners = leaderboard
-      .filter((p) => p.score === topScore)
-      .map((p) => p.username);
+    const { leaderboard, topScore, winners } =
+      calculateLeaderboardAndWinners(session);
 
     session.state = "COMPLETED";
     session.finalWinnerDeclared = true;
@@ -324,7 +438,7 @@ function resetRoundKeepGameMaster(io, session, sessionId) {
   session.question = null;
   session.answer = null;
 
-  setTimeout(() => {
+  const roundTimeout = setTimeout(() => {
     session.state = "LOBBY";
 
     const gm = session.players.get(session.gameMasterId);
@@ -335,7 +449,8 @@ function resetRoundKeepGameMaster(io, session, sessionId) {
       sender: "System",
       message: `Round ${session.currentRound} complete. Next round setup: ${gmName} remains the Game Master.`,
     });
-  }, 1000).unref();
+  }, 1000);
+  roundTimeout?.unref?.();
 }
 
 function sanitizeSessionData(session) {

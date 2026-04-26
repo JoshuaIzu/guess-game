@@ -64,6 +64,17 @@
             Session Completed
           </div>
           <div>{{ finalSummary }}</div>
+          <div v-if="isGM" style="margin-top: 15px;">
+            <button
+                @click="restartSession"
+                style="width: 100%; background: #238636; color: white; padding: 10px; font-weight: bold;"
+            >
+              Continue to New Session
+            </button>
+          </div>
+          <div v-else style="margin-top: 10px; color: #8b949e; font-style: italic; font-size: 0.85em;">
+            Waiting for Game Master to start a new session...
+          </div>
         </div>
 
         <div v-if="activeQuestion" id="active-question-display">
@@ -74,10 +85,43 @@
           <div style="color:#8957e5; font-weight:bold; font-size: 0.9em; text-transform: uppercase;">
             Game Master Controls
           </div>
+
           <input v-model="gmForm.question" type="text" placeholder="Formulate Trivia Question..." />
           <input v-model="gmForm.answer" type="text" placeholder="Exact Answer..." />
+
+          <div style="height:1px; background:#30363d; margin: 4px 0;"></div>
+
+          <input
+            v-model="aiForm.topic"
+            type="text"
+            placeholder="AI Topic (e.g. space, history, football)"
+          />
+          <select v-model="aiForm.difficulty" style="padding: 10px; background:#0d1117; border:1px solid #30363d; color:white; border-radius:4px;">
+            <option value="easy">Easy</option>
+            <option value="medium">Medium</option>
+            <option value="hard">Hard</option>
+          </select>
+
           <div style="display:flex; gap: 10px;">
             <button @click="setupGame" style="flex:1;">Lock Entry</button>
+            <button
+              @click="setupGameAi"
+              style="flex:1; background:#1f6feb;"
+              :disabled="isGeneratingAi"
+            >
+              {{ isGeneratingAi ? 'Consulting AI...' : 'Generate & Lock with AI' }}
+            </button>
+            <button @click="restartSession" style="background:#f2cc60; color:#FFFFFF;">Restart Session
+            </button>
+            <div style="display:flex; gap:5px;">
+              <input v-model="transferTarget" placeholder="New GM Username" style="flex:1; font-size:0.8em;"/>
+            <button @click="transferGm" style="font-size:0.8em;"> Transfer GM
+            </button>
+</div>
+
+          </div>
+
+          <div style="display:flex; gap: 10px;">
             <button
               @click="startGame"
               style="flex:1;"
@@ -152,6 +196,10 @@ const finalSummary = ref('');
 const loginData = reactive({ username: '', sessionId: '' });
 const gmForm = reactive({ question: '', answer: '' });
 const canStartGame = ref(false);
+
+const aiForm = reactive({ topic: '', difficulty: 'easy' });
+const isGeneratingAi = ref(false);
+const transferTarget = ref('');
 
 const activeQuestion = ref('');
 const playerGuess = ref('');
@@ -239,6 +287,46 @@ const setupGame = () => {
     } else {
       canStartGame.value = true;
     }
+  });
+};
+
+const setupGameAi = () => {
+  isGeneratingAi.value = true;
+
+  socket.emit('setup_game_ai', { ...aiForm }, (response) => {
+    isGeneratingAi.value = false;
+
+    if (response?.error) {
+      alert(`AI Error: ${response.error}`);
+      return;
+    }
+
+    canStartGame.value = true;
+
+    if (response?.data?.question) gmForm.question = response.data.question;
+    if (response?.data?.answer) gmForm.answer = response.data.answer;
+  });
+};
+
+
+const restartSession = () => {
+  socket.emit('restart_session', {}, (response) => {
+    if (response?.error) {
+      alert(`Restart Error: ${response.error}`);
+    }
+  });
+};
+
+const transferGm = () => {
+  const username = transferTarget.value.trim();
+  if (!username) return;
+
+  socket.emit('transfer_gm', { username }, (response) => {
+    if (response?.error) {
+      alert(`Transfer Error: ${response.error}`);
+      return;
+    }
+    transferTarget.value = '';
   });
 };
 
@@ -448,7 +536,8 @@ body {
 
 .controls { padding: 20px; background: #0d1117; border-top: 1px solid #30363d; display: flex; flex-direction: column; gap: 15px; }
 .panel { display: flex; flex-direction: column; gap: 10px; padding: 15px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; }
-.panel input { padding: 10px; background: #0d1117; border: 1px solid #30363d; color: white; border-radius: 4px; }
+.panel input,
+.panel select { padding: 10px; background: #0d1117; border: 1px solid #30363d; color: white; border-radius: 4px; }
 .panel button { padding: 10px; background: #238636; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
 .panel button:disabled { background: #21262d; color: #8b949e; cursor: not-allowed; }
 
