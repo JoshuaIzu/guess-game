@@ -79,66 +79,90 @@
 
         <div v-if="activeQuestion" id="active-question-display">
           ACTIVE QUESTION: {{ activeQuestion }}
-        </div>
-
-        <div v-if="isGM && sessionState === 'LOBBY'" class="panel">
-          <div style="color:#8957e5; font-weight:bold; font-size: 0.9em; text-transform: uppercase;">
+        </div>  
+        <div v-if="isGM && sessionState === 'LOBBY'" class="panel gm-panel">
+          <div
+            style="
+              color: #8957e5;
+              font-weight: bold;
+              font-size: 0.9em;
+              text-transform: uppercase;
+            "
+          >
             Game Master Controls
           </div>
 
-          <input v-model="gmForm.question" type="text" placeholder="Formulate Trivia Question..." />
-          <input v-model="gmForm.answer" type="text" placeholder="Exact Answer..." />
+          <input
+            v-model="gmForm.question"
+            type="text"
+            placeholder="Formulate Trivia Question..."
+          />
+          <input
+            v-model="gmForm.answer"
+            type="text"
+            placeholder="Exact Answer..."
+          />
 
-          <div style="height:1px; background:#30363d; margin: 4px 0;"></div>
+          <div style="height: 1px; background: #30363d; margin: 8px 0;" />
 
           <input
             v-model="aiForm.topic"
             type="text"
             placeholder="AI Topic (e.g. space, history, football)"
           />
-          <select v-model="aiForm.difficulty" style="padding: 10px; background:#0d1117; border:1px solid #30363d; color:white; border-radius:4px;">
+          <select
+            v-model="aiForm.difficulty"
+            style="
+              padding: 10px;
+              background: #0d1117;
+              border: 1px solid #30363d;
+              color: white;
+              border-radius: 4px;
+            "
+          >
             <option value="easy">Easy</option>
             <option value="medium">Medium</option>
             <option value="hard">Hard</option>
           </select>
 
-          <div style="display:flex; gap: 10px;">
-            <button @click="setupGame" style="flex:1;">Lock Entry</button>
+          <div class="button-row  gm-actions-row">
+            <button @click="setupGame">Lock Entry</button>
             <button
-              @click="setupGameAi"
-              style="flex:1; background:#1f6feb;"
               :disabled="isGeneratingAi"
+              @click="setupGameAi"
             >
-              {{ isGeneratingAi ? 'Consulting AI...' : 'Generate & Lock with AI' }}
+              {{ isGeneratingAi ? 'Consulting AI...' : 'Generate QA with AI' }}
             </button>
-            <button @click="restartSession" style="background:#f2cc60; color:#FFFFFF;">Restart Session
+            <button  @click="restartSession">
+              Restart Session
             </button>
-            <div style="display:flex; gap:5px;">
-              <input v-model="transferTarget" placeholder="New GM Username" style="flex:1; font-size:0.8em;"/>
-            <button @click="transferGm" style="font-size:0.8em;"> Transfer GM
-            </button>
-</div>
-
           </div>
 
-          <div style="display:flex; gap: 10px;">
+          <div class="button-row transfer-row">
+            <input
+              v-model="transferTarget"
+              placeholder="New GM Username"
+              @keyup.enter="transferGm"
+            />
+            <button @click="transferGm">Transfer GM</button>
+          </div>
+
+          <div class="button-row">
             <button
-              @click="startGame"
-              style="flex:1;"
               :disabled="!canStartGame || sessionState === 'COMPLETED'"
+              @click="startGame"
             >
               Start Game
             </button>
             <button
-              @click="endSession"
-              style="flex:1; background:#da3633;"
               :disabled="sessionState === 'COMPLETED'"
+              style="background: #da3633;"
+              @click="endSession"
             >
               End Session
             </button>
           </div>
         </div>
-
         <div v-if="!isGM && sessionState === 'IN_PROGRESS'" class="panel">
           <div style="color:#f2cc60; font-weight:bold; font-size: 0.9em; text-transform: uppercase;">
             Submit Response
@@ -520,6 +544,59 @@ body {
   width: min(350px, 100%);
   text-align: center;
 }
+
+.gm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gm-panel .button-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gm-panel .button-row button {
+  flex: 1 1 130px;
+  min-width: 130px;
+  padding: 12px 10px;
+  font-size: 0.95em;
+}
+
+.gm-panel .transfer-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.gm-panel .transfer-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  font-size: 16px;
+}
+
+.gm-panel .transfer-row button {
+  flex: 0 0 auto;
+  min-width: 130px;
+  white-space: nowrap;
+  font-size: 16px;
+}
+
+.gm-panel .gm-actions-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: nowrap;   /* keep all 3 on one line */
+}
+
+.gm-panel .gm-actions-row button {
+  flex: 1 1 0;
+  min-width: 0;        /* allows shrink without wrapping */
+}
+
+
 .modal input { padding: 12px; background: #0d1117; border: 1px solid #30363d; color: white; border-radius: 4px; }
 .modal button { padding: 12px; background: #238636; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
 
@@ -538,7 +615,8 @@ body {
 .panel { display: flex; flex-direction: column; gap: 10px; padding: 15px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; }
 .panel input,
 .panel select { padding: 10px; background: #0d1117; border: 1px solid #30363d; color: white; border-radius: 4px; }
-.panel button { padding: 10px; background: #238636; color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+.panel button { padding: 10px; background: #0d1117; color: white; border: 1px solid #30363d; border-radius: 4px; cursor: pointer; font-weight: bold; transition: background 0.2s; }
+.panel button:active {  background: #111827;}
 .panel button:disabled { background: #21262d; color: #8b949e; cursor: not-allowed; }
 
 #active-question-display { font-size: 1.2em; color: #f2cc60; font-weight: bold; text-align: center; margin-bottom: 5px; }
